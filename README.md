@@ -1,4 +1,61 @@
-# AQI Guardian — Air Quality Prediction System
+# AQI Guardian 🌍 — Air Quality Prediction & Advisory
+
+A **React + Flask** application for exploring air-quality indicators, estimated AQI and location-aware forecasts. It combines a breakpoint-based AQI calculator, a LightGBM regression model, optional AI-generated advisories and a historical-data chatbot.
+
+> **Important evidence note:** The training script currently generates **6,000 synthetic pollutant/weather examples** in `backend/generate_data.py` and derives target AQI values with `calculate_aqi()`. Its random held-out test split therefore measures agreement with a formula **on synthetic data**, not independently verified accuracy on real CPCB station measurements. Reported accuracy percentages below must not be presented as real-world predictive performance or clinical safety evidence.
+
+## Quick start
+
+Requires Python 3.11, Node.js and npm. Open separate terminals:
+
+**Terminal 1 — Flask backend**
+
+```bash
+git clone https://github.com/Viishall31/AQI-Guardian-AI-Powered-Air-Quality-Prediction-System.git
+cd AQI-Guardian-AI-Powered-Air-Quality-Prediction-System/backend
+python -m pip install -r requirements.txt
+python train_model.py
+python app.py
+```
+
+The backend serves `http://localhost:5000`. Training regenerates saved model artifacts and benchmarks synthetic data. The current `app.py` loads artifacts relative to the working directory, so launch it **from `backend/`**.
+
+**Terminal 2 — React frontend**
+
+```bash
+cd AQI-Guardian-AI-Powered-Air-Quality-Prediction-System/frontend
+npm install
+npm run dev
+```
+
+Vite normally serves `http://localhost:5173` and forwards `/api` requests to Flask. Local setup commands are sourced from the repository; they have **not** been executed as part of this documentation change.
+
+**Optional AI functionality:** Copy `backend/.env.example` to `backend/.env` and add your own `ANTHROPIC_API_KEY`. Never commit keys. The chatbot also needs its local vector collection, generated with `python build_vector_store.py` from within `backend/`. Location forecasting needs the separate `forecast_model.joblib` artifact.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React / Vite frontend] -->|/api| FLASK[Flask backend]
+    FLASK --> FORMULA[Breakpoint AQI calculator]
+    FLASK --> ML[LightGBM saved model]
+    FLASK --> GEO[Location and weather APIs]
+    FLASK --> AI[Optional AI advisory and chatbot]
+    AI --> VDB[(Local ChromaDB)]
+```
+
+## What to know before relying on a prediction
+
+- **Manual inputs:** The model estimates a formula-generated AQI value from provided pollutant and weather variables.
+- **Location inputs:** `/api/locations/predict` fetches external air-quality information; its code currently fills unavailable weather inputs with zero, a limitation for model inference.
+- **Forecasts:** A separate model produces forecast outputs and depends on external historical and forecast weather services. It is not independently validated here.
+- **Health advisories:** AI-generated explanations are educational and should not be treated as medical advice.
+- **Benchmarks:** The accuracy metric is the percentage within ±15 AQI units, **not classification accuracy**, and the numbers may vary between training runs.
+- **Repository hygiene:** Generated frontend dependencies and model/data artifacts are currently committed. Review before deleting or reorganizing them.
+
+---
+
+## Detailed implementation notes
 
 Full-stack ML application predicting Air Quality Index (AQI) from pollutant
 sensor readings, built on real-world CPCB India monitoring methodology
