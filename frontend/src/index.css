@@ -223,3 +223,100 @@ footer {text-align:center;padding:0 0 28px;font-size:.88rem}
   opacity: 0.65;
   cursor: not-allowed;
 }
+
+/* City dashboard */
+.cities {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 18px}
+.cities .locate {width:auto;margin:0 0 0 auto;border-color:#345262;background:#10252f;padding-inline:18px}
+.cities p {flex-basis:100%;margin:0}
+.lookup {position:relative;flex:1;min-width:155px}
+.lookup>svg {position:absolute;top:13px;left:14px;color:#9db8ca}
+.lookup input {margin:0;padding-left:42px;background:#101c28}
+.choices {position:absolute;z-index:3;top:100%;left:0;width:100%;min-width:220px;background:#132331;padding:6px;box-shadow:0 12px 24px #0006;border-radius:10px}
+.choices .place {margin:0;background:transparent;border:0}
+.choices .place:hover {background:#20404c}
+.current-pair {display:grid;grid-template-columns:1.12fr 1fr;gap:20px}
+.current-pair .gauge svg {max-width:255px}
+.current-pair .overview {padding:0 0 5px}
+.current-weather {display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(ellipse at 0 0,#19364a,transparent 84%),#101c28}
+.current-weather .heading {margin-bottom:0}
+.now,.weather-stats {display:flex;align-items:center;justify-content:space-between}
+.now {gap:22px;padding:14px 0 20px;line-height:1.5}
+.now strong {font-size:clamp(2rem,4vw,3rem);line-height:1.2;margin:0 0 2px;letter-spacing:-1.4px}
+.sky {width:42px;display:block;margin:auto}
+.now .sky {width:25%;max-width:104px;margin:0}
+.highlow {margin-left:auto;line-height:1.9;color:#c5d7e4}
+.weather-stats {border-top:1px solid #304353;padding-top:18px;font-size:.9rem;color:#adc2d1}
+.weather-stats b {display:block;margin-top:6px;font-size:1.14rem;color:#fff}
+.outlook .heading {margin-bottom:20px}
+.outlook h2 {margin-bottom:6px}
+.outlook nav button {padding:8px 16px;font-size:.88rem}
+.week {display:grid;grid-template-columns:repeat(var(--days), minmax(0,1fr));gap:8px}
+.day {background:#152534;border:1px solid #293b4a;border-radius:12px;padding:15px 10px;text-align:center}
+.day time {font-size:.86rem;color:#afc1cf;display:block}
+.day time b {font-size:1rem;color:#f0f7ff;margin-right:2px}
+.sky-row {margin:10px 0 14px}
+.temperatures {font-weight:600;font-size:1.15rem;margin:6px 0 3px}
+.temperatures span {color:#aec0ce;font-weight:400;margin-left:3px}
+.condition {font-size:.85rem;color:#c5d7e4}
+.day-score {border-top:2px solid var(--aqi);border-radius:6px;padding:10px 0 8px;background:#0d1a25;color:var(--aqi);min-height:90px}
+.day-score b {display:block;font-size:1.3rem;letter-spacing:-.5px;margin-bottom:3px}
+.day-score small {color:inherit;font-size:.75rem;letter-spacing:.02em}
+.day-score span {font-size:.87rem}
+.day-score em {display:block;font-style:normal;font-size:.77rem;color:#c6d5e2;margin:4px 0 0}
+.daily-metrics {margin-top:12px;font-size:.825rem;line-height:1.8}
+.daily-metrics div {display:flex;justify-content:space-between}
+.daily-metrics span {color:#adc2d1}
+.source-note {font-size:.875rem;margin:14px 0;color:var(--text-dim)}
+.trend {padding-top:16px;border-top:1px solid var(--line)}
+.trend summary {font-size:.94rem;color:var(--accent-cyan)}
+.trend[open] summary {margin-bottom:14px}
+@media(max-width:1120px){
+  .day {padding:12px 6px}
+  .daily-metrics div {display:block}
+  .current-pair .legend {display:grid;grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:970px){
+  .current-pair {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+  .now {gap:10px}
+  .week {grid-template-columns:1fr}
+  .day {display:grid;grid-template-columns:14% 29% 21% 36%;align-items:center;padding:10px 12px;text-align:left}
+  .day time b {display:block;margin-bottom:4px}
+  .sky-row {display:flex;gap:12px;align-items:center;margin:0}
+  .sky-row .sky {margin:0}
+  .temperatures {margin:0;font-size:1.04rem}
+  .day-score {text-align:center;min-height:0;border-top:none;border-left:3px solid var(--aqi);padding:6px}
+  .daily-metrics {padding-left:32px;margin:0}
+  .daily-metrics div {display:flex}
+  .condition {font-size:.825rem}
+}
+@media(max-width:780px){
+  .current-pair {display:block}
+  .current-pair .overview {padding:6px 0}
+  .now .sky {width:20%}
+  .now {justify-content:flex-start;gap:18px;padding:16px 0}
+  .weather-stats {padding-top:12px}
+  .outlook .heading {flex-wrap:wrap}
+  .day {grid-template-columns:22% 47% 31%;padding:12px 10px;row-gap:10px}
+  .daily-metrics {grid-column:1/-1;display:flex;justify-content:space-between;gap:4px;padding:8px 0 0;border-top:1px solid #2e4050;line-height:1.4}
+  .daily-metrics div {display:block}
+  .daily-metrics span {display:block}
+  .day-score b {font-size:1.05rem}
+  .day-score span {font-size:.8rem}
+  .sky-row {gap:7px}
+  .sky-row .sky {width:34px}
+  .outlook nav {width:100%}
+}
+@media(max-width:510px){
+  .cities .locate {width:100%}
+  .now {gap:10px}
+  .weather-stats {font-size:.8rem}
+  .weather-stats b {font-size:1rem}
+  .day {padding:10px 7px}
+  .sky-row {gap:4px}
+  .sky-row .sky {width:29px}
+  .temperatures {font-size:.98rem}
+  .condition {font-size:.78rem;overflow-wrap:anywhere}
+  .day time {font-size:.79rem}
+  .day-score {padding:6px 1px}
+  .day-score em {font-size:.75rem}
+}

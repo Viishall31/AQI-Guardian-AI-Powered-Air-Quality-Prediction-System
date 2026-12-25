@@ -2,17 +2,30 @@
 
 [**Open the live demo**](https://aqi-guardian-vs.skippingpanda64.chatgpt.site) · [Run locally](#run-locally) · [API](#flask-api) · [Model evaluation](#model-evaluation)
 
-Explore how seven pollutants affect an air quality estimate. Move a slider to compare the breakpoint calculation with a LightGBM prediction, or search for a city to see its dominant pollutant and five-day outlook.
+See the current AQI and weather for a city, then compare the **next five or seven days**. The dashboard opens on Indore. Each day shows an estimated AQI, its category, sky conditions, high and low temperatures, precipitation chance, humidity and wind.
+
+[![Indore dashboard with daily AQI and weather estimates](docs/aqi-outlook.jpg)](https://aqi-guardian-vs.skippingpanda64.chatgpt.site)
+
+## Explore the forecast
+
+- Choose **5 days** or **7 days**. Both start tomorrow on the selected city's calendar. Open **View AQI trend** for the chart.
+- Search for a city or choose **Use my location** to share coordinates with Open-Meteo.
+- Switch to **Manual** to compare the breakpoint calculation with a LightGBM estimate.
+
+### Forecast sources
+
+The dashboard combines [Open-Meteo weather](https://open-meteo.com/en/docs) with daily mean concentrations from [CAMS via Open-Meteo](https://open-meteo.com/en/docs/air-quality-api). Daily cards show maximum precipitation probability, mean humidity and maximum wind speed in km/h. The browser matches the two feeds by local date and shows missing readings with a dash.
+
+**Projection** marks dates beyond available pollutant forecasts. For each such date, the app compares the weather forecast with the preceding four weeks at the selected location. It calculates a weighted average AQI from the five closest days by high and low temperature, humidity and wind. This experimental estimate uses modeled history. When fewer than 14 complete historical days are available or weather is incomplete, it falls back to the last three consecutive forecast days' mean. The app leaves AQI blank when that three-day basis is missing. These projections have not been validated against station measurements.
+
+## Manual readings
 
 [![AQI Guardian showing manual sensor readings, an AQI of 159, a LightGBM estimate of 159.3 and the pollutant breakdown](docs/aqi-dashboard.jpg)](https://aqi-guardian-vs.skippingpanda64.chatgpt.site)
 
-## Try it
-
 - Change PM2.5 from 78 to 30. PM10 becomes the dominant pollutant because its sub-index is now the largest. **Reset** restores the sample.
-- Switch to **Location**, search for **Indore**, then select **Indore, Madhya Pradesh, India**. You can also choose **Use my location** to share coordinates with the data provider.
 - Expand **How AQI Guardian calculates the score** to compare the five regression models.
 
-The public React demo runs the exported LightGBM trees in the browser. It needs no API key. Manual input stays in the browser. City searches and coordinates go to [Open-Meteo](https://open-meteo.com/). The demo uses [CAMS air quality forecasts](https://open-meteo.com/en/docs/air-quality-api) and [GeoNames location data via Open-Meteo](https://open-meteo.com/en/docs/geocoding-api). The outlook applies the formula to daily mean forecast concentrations when available.
+The public React demo runs the exported LightGBM trees in the browser. It needs no API key. Manual input stays in the browser. City searches and coordinates go to [Open-Meteo](https://open-meteo.com/). The demo uses [CAMS air quality forecasts](https://open-meteo.com/en/docs/air-quality-api) and [GeoNames location data via Open-Meteo](https://open-meteo.com/en/docs/geocoding-api).
 
 **Interpretation.** The gauge displays the highest pollutant sub-index, with continuous interpolation between breakpoint rows. The project extends the scale to 600. Instantaneous modeled concentrations and daily averages approximate the inputs and may differ from official station readings and averaging windows. Use the dashboard for education. Consult local monitoring authorities for official AQI and health guidance.
 
@@ -107,7 +120,7 @@ The [generator](backend/generate_data.py) creates 6,000 synthetic rows. The targ
 
 The [saved comparison](backend/model_comparison.json) also reports the share within ±15 points. LightGBM is the selected model. Random Forest achieved the lowest MAE on this split.
 
-The separate [Flask forecast experiment](backend/train_forecast_model.py) uses synthetic daily history, lagged AQI, a seven-day rolling mean and weather. It feeds each prediction into the next day's inputs. Its chronological test produced MAE 4.30 and R² −1.3256, worse than a constant test-mean baseline. The hosted demo therefore uses Open-Meteo's modeled pollutant outlook.
+The separate [Flask forecast experiment](backend/train_forecast_model.py) uses synthetic daily history, lagged AQI, a seven-day rolling mean and weather. It feeds each prediction into the next day's inputs. Its chronological test produced MAE 4.30 and R² −1.3256, worse than a constant test-mean baseline. Both versions of the dashboard use the Open-Meteo outlook and labeled projections described above. The experimental Flask forecast remains available separately through its API.
 
 ## Tests
 

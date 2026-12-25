@@ -14,7 +14,7 @@ from flask_cors import CORS
 
 from ai_advisor import generate_health_advisory
 from air_quality_api import fetch_live_pollutants, geocode_location, reverse_geocode
-from aqi_calculator import BREAKPOINTS, calculate_aqi, category_for_aqi
+from aqi_calculator import BREAKPOINTS, CATEGORIES, calculate_aqi, category_for_aqi
 from forecast_api import build_forecast_features, fetch_historical_data, fetch_weather_forecast
 
 app = Flask(__name__)
@@ -49,7 +49,7 @@ def health():
 @app.route("/api/model-info", methods=["GET"])
 def model_info():
     """Model comparison results — LightGBM vs RF vs CatBoost vs AdaBoost vs XGBoost."""
-    return jsonify(comparison)
+    return jsonify({**comparison, "breakpoints": BREAKPOINTS, "categories": CATEGORIES})
 
 
 def build_prediction_payload(data, data_source="manual"):

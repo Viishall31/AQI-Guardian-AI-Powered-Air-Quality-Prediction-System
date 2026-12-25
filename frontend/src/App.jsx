@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Outlook, Weather } from './Outlook'
 import Gauge, { bands, tint } from './Gauge'
 import ChatWidget from './ChatWidget'
 import { calculate, getJson, live } from './demo'
@@ -20,7 +20,7 @@ const SENSORS = [
 const sample = Object.fromEntries(SENSORS.map(s => [s.key, s.default]))
 const label = key => SENSORS.find(s => s.key === key)?.label
 const placeName = (p = {}) => [p.name, p.admin1, p.country].filter(Boolean).join(', ')
-const shortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', {day:'numeric', month:'short'})
+const indore = {name:'Indore', admin1:'Madhya Pradesh', country:'India', latitude:22.72, longitude:75.86}
 const paths = {
   wind:'M2 8h11a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h9a3 3 0 1 1-3 3',
   slider:'M2 6h4m4 0h12M2 18h12m4 0h4M8 4v4m8 8v4M2 12h8m4 0h8m-10-2v4',
@@ -88,26 +88,27 @@ function Places({choose}) {
       if (current.current === id) setMessage('Location unavailable. Search by city instead.')
     }, {timeout:10000})
   }
-  return <>
+  return <div className="cities">
+    <div className="lookup"><Icon name="search"/>
     <input className="search" placeholder="Search for a city" aria-label="Search for a city"
       value={query} onChange={e => {current.current++;setQuery(e.target.value)}}/>
-    {places.map(p => <button className="place" key={p.latitude+','+p.longitude}
-      onClick={() => {setQuery('');choose(p)}}>{placeName(p)}</button>)}
-    <p role="status">{message}</p>
+    {places.length>0 && <div className="choices">{places.map(p => <button className="place" key={p.latitude+','+p.longitude}
+      onClick={() => {current.current++;setQuery('');choose(p)}}>{placeName(p)}</button>)}</div>}</div>
+
     <button className="locate" onClick={locate}><Icon name="pin"/>Use my location</button>
-    <p>City searches and selected coordinates are sent to Open-Meteo{!demo && ' and coordinates to OpenStreetMap'}. Readings are model estimates.</p>
-  </>
+    {message && <p role="status">{message}</p>}
+  </div>
 }
 
-function Readout({result,manual,place}) {
+function Readout({result,manual}) {
   const {formula_aqi:aqi, category, dominant_pollutant:dominant, sub_indices:indices} = result
-  const rows = Object.entries(indices).sort((a,b) => b[1]-a[1])
+  if (!indices) return <section className="panel">Current AQI unavailable.</section>
   return <>
     <section className="summary panel">
       <div className="heading"><h2><Icon name="wind"/>Air quality index</h2>
         <span className="badge">{manual ? 'Manual input' : 'Open-Meteo'}</span>
       </div>
-      {!manual && <p>{placeName(place)} {result.timestamp?.replace('T',' · ')}</p>}
+
       <div className="overview">
         <div className="gauge"><Gauge value={aqi} category={category}/></div>
         <div className="stats">
@@ -121,7 +122,13 @@ function Readout({result,manual,place}) {
       <div className="legend">{bands.map(([top,name,color]) =>
         <span key={name} style={{'--band':color}} title={'Up to '+top}>{name}</span>)}</div>
     </section>
-    <section className="panel breakdown">
+  </>
+}
+
+function Breakdown({result}) {
+  const rows = Object.entries(result.sub_indices).sort((a,b) => b[1]-a[1])
+  const aqi = result.formula_aqi
+  return <section className="panel breakdown">
       <div className="heading"><h2><Icon name="chart"/>Pollutant breakdown</h2><small>Sub-index</small></div>
       {rows.map(([key,v]) => <div className="bar" key={key}>
         <span>{label(key)}</span>
@@ -129,54 +136,35 @@ function Readout({result,manual,place}) {
         <b>{Number(v.toFixed(1))}</b>
       </div>)}
     </section>
-  </>
-}
-
-function Forecast({days}) {
-  return <section className="panel">
-    <h2>Air quality outlook</h2>
-    <p>{demo ? 'Estimated from daily mean concentrations in the CAMS forecast.' : 'Experimental LightGBM forecast trained on synthetic data.'}</p>
-    <ResponsiveContainer width="100%" height={175}>
-      <LineChart data={days} margin={{top:10,right:28,left:0,bottom:0}}>
-        <XAxis dataKey="date" tickFormatter={shortDate} stroke="#aac0d0" fontSize={12}/>
-        <YAxis width={38} stroke="#aac0d0" fontSize={12}/>
-        <Tooltip labelFormatter={shortDate} contentStyle={{background:'#12222f'}}/>
-        <Line dataKey="predicted_aqi" name="AQI" stroke="#53dbdc" strokeWidth={3}/>
-      </LineChart>
-    </ResponsiveContainer>
-    {days.map(d => <p key={d.date}>{shortDate(d.date)} · {d.predicted_aqi} · {d.category}
-      {d.temperature != null && ` · ${d.temperature}°C · ${d.humidity}% · ${d.wind_speed} m/s`}</p>)}
-  </section>
 }
 
 export default function App() {
   const [model,setModel] = useState(null)
   const [info,setInfo] = useState(null)
   const [values,setValues] = useState(sample)
-  const [manual,setManual] = useState(true)
-  const [place,setPlace] = useState(null)
+  const [manual,setManual] = useState(false)
+  const [count,setCount] = useState(7)
+  const [place,setPlace] = useState(indore)
   const [result,setResult] = useState(null)
   const [error,setError] = useState('')
-  const [forecastError,setForecastError] = useState('')
   const [advice,setAdvice] = useState(null)
   const [attempt,retry] = useState(0)
   useEffect(() => {
     const ctrl = new AbortController()
     setError('')
     getJson(demo ? './inference.json' : '/api/model-info',ctrl.signal).then(data => {
-      if (demo) setModel(data)
+      if (!ctrl.signal.aborted) setModel(data)
       setInfo(demo ? data.benchmark : data)
-    }).catch(() => {if (demo && !ctrl.signal.aborted) setError('Could not load model data.')})
+    }).catch(() => {if (!ctrl.signal.aborted) setError('Could not load model data.')})
     return () => ctrl.abort()
   },[attempt])
   useEffect(() => {
     const ctrl = new AbortController()
     const {signal} = ctrl
     setError('')
-    setForecastError('')
     setAdvice(null)
     setResult(null)
-    if ((demo && !model) || (!manual && !place)) return
+    if (!model) return
     async function run() {
       try {
         if (manual) {
@@ -185,18 +173,8 @@ export default function App() {
           return
         }
         const {latitude:lat,longitude:lon} = place
-        const coords = new URLSearchParams({lat,lon})
-        const data = demo ? await live(model,lat,lon,signal) : await getJson('/api/locations/predict?'+coords,signal)
-        if (signal.aborted) return
-        setResult(data)
-        if (!demo) {
-          try {
-            const forecast = await getJson('/api/forecast?'+coords,signal)
-            if (!signal.aborted) setResult({...data,forecast})
-          } catch {
-            if (!signal.aborted) setForecastError('Forecast unavailable for this location.')
-          }
-        }
+        const data = await live(model,lat,lon,signal)
+        if (!signal.aborted) setResult(data)
       } catch {
         if (!signal.aborted) setError(manual ? 'Prediction unavailable. Check the Flask server.' : 'Unable to load city data. Try again or use manual inputs.')
       }
@@ -204,7 +182,9 @@ export default function App() {
     run()
     return () => ctrl.abort()
   },[model,manual,values,place,attempt])
-  const active = manual || Boolean(place)
+  const refresh = () => retry(n => n+1)
+  const status = error ? <section className="panel" role="alert">{error} <button className="reset" onClick={refresh}>Retry</button></section>
+    : !result ? <section className="panel" role="status">{manual?'Loading estimate…':'Loading air quality and weather…'}</section> : null
   return <>
     <header><div className="wrap">
       <div className="brand"><Icon name="wind"/>AQI Guardian</div>
@@ -212,23 +192,38 @@ export default function App() {
     </div></header>
     <main className="wrap">
       <div className="intro">
-        <div><h1>Air quality dashboard</h1>
-          <p>{manual ? 'Adjust the sensor readings to see how each pollutant affects the AQI.' : 'Explore estimated air quality by city or current location.'}</p>
+        <div><h1>{manual ? "Air quality dashboard" : place.name}</h1>
+          <p>{manual ? 'Adjust the sensor readings to see how each pollutant affects the AQI.' : [place.admin1,place.country,result?.timestamp?.replace('T',' · ')].filter(Boolean).join(' · ') || 'Local air quality and weather'}</p>
         </div>
         <nav aria-label="Data source">
           <button aria-pressed={manual} onClick={() => {if (!manual) {setResult(null); setManual(true)}}}><Icon name="slider"/>Manual</button>
           <button aria-pressed={!manual} onClick={() => {if (manual) {setResult(null); setManual(false)}}}><Icon name="search"/>Location</button>
         </nav>
       </div>
-      <div className="layout">
-        <div>
-          <section className="panel controls">
-            <div className="heading"><h2><Icon name={manual?'slider':'pin'}/>{manual?'Sensor readings':'Find a location'}</h2>
-              {manual && <button className="reset" onClick={() => setValues(sample)}><Icon name="reset"/>Reset</button>}
-            </div>
-            {manual ? <Controls values={values} onChange={setValues}/> : <Places choose={setPlace}/>}
-          </section>
-          {!demo && result && <section className="panel">
+      {manual ? <div className="layout">
+        <section className="panel controls">
+          <div className="heading"><h2><Icon name="slider"/>Sensor readings</h2>
+            <button className="reset" onClick={() => setValues(sample)}><Icon name="reset"/>Reset</button>
+          </div>
+          <Controls values={values} onChange={setValues}/>
+        </section>
+        <div aria-live="polite">{status || <>
+          <Readout result={result} manual/>
+          <Breakdown result={result}/>
+        </>}</div>
+      </div> : <>
+        <Places choose={p=>{setResult(null);setPlace(p)}}/>
+        {status || <>
+          <div className="current-pair">
+            <Readout result={result} manual={false}/>
+            <Weather result={result}/>
+          </div>
+          <Outlook result={result} count={count} onCount={setCount} onRetry={refresh}/>
+          {result.sub_indices && <Breakdown result={result}/>}
+        </>}
+        <p className="source-note">City searches and selected coordinates go to Open-Meteo. Device location is only used when you request it.</p>
+      </>}
+          {!demo && result?.sub_indices && <section className="panel">
             <button className="locate" onClick={async () => {
               const source = result
               setAdvice({source,pending:true})
@@ -239,15 +234,6 @@ export default function App() {
             }}>Get advisory</button>
             {advice?.source === result && <p>{advice.pending?'Loading…':[advice.summary, advice.health_risk, ...(advice.recommendations || []), advice.who_comparison].join(" ")}</p>}
           </section>}
-        </div>
-        <div aria-live="polite">
-          {error ? <section className="panel">{error} <button className="reset" onClick={() => retry(n => n+1)}>Retry</button></section>
-          : result ? <Readout {...{result,manual,place}}/>
-          : <section className="panel">{active?'Loading estimate…':'Choose a location to view its AQI.'}</section>}
-          {result?.forecast?.length > 0 && <Forecast days={result.forecast}/>}
-          {forecastError && <p>{forecastError}</p>}
-        </div>
-      </div>
       <details className="panel"><summary>How AQI Guardian calculates the score</summary>
         <p>The highest pollutant sub-index determines the gauge and its category. The project uses an extended 0–600 scale. Instant readings and daily means are approximations, not official station AQI.</p>
         <p>LightGBM estimates the formula from ten inputs. These benchmarks use synthetic samples. They measure agreement with the formula and do not establish real-world accuracy.</p>

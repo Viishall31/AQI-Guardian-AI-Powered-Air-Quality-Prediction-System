@@ -1,5 +1,6 @@
 // Numeric LightGBM regression forests exported by backend/export_demo.py.
 export function predict(model, values) {
+  if (!model.features) return null
   const row = model.features.map(key => values[key])
   if (!row.every(Number.isFinite)) return null
   let sum = 0
@@ -56,7 +57,8 @@ function extract(read) {
 }
 
 export function parseLocation(model, {current, hourly}) {
-  const result = calculate(model, extract(k => current?.[k]))
+  const now = extract(k => current?.[k])
+  const result = Object.keys(now).length ? calculate(model, now) : null
   const days = new Map()
   hourly?.time?.forEach((timestamp, i) => {
     const day = timestamp.slice(0, 10)
@@ -66,7 +68,8 @@ export function parseLocation(model, {current, hourly}) {
   const forecast = []
   for (const [date, indices] of days) {
     const means = extract(k => {
-      const series = indices.map(i => hourly[k]?.[i]).filter(Number.isFinite)
+      const series = indices.map(i => hourly[k]?.[i]).filter(x => Number.isFinite(x) && x >= 0)
+      if (series.length < Math.ceil(indices.length * 0.75)) return null
       return series.reduce((sum, x) => sum + x, 0) / series.length
     })
     if (Object.keys(means).length) {
@@ -74,7 +77,7 @@ export function parseLocation(model, {current, hourly}) {
       forecast.push({date, predicted_aqi: day.formula_aqi, category: day.category})
     }
   }
-  return {...result, forecast, timestamp: current.time}
+  return {...result, forecast, timestamp: current?.time}
 }
 
 export async function getJson(url, signal, payload) {
@@ -86,9 +89,109 @@ export async function getJson(url, signal, payload) {
   return data
 }
 
+// All dates are calendar dates in the requested city's timezone. Using UTC
+// for date arithmetic prevents shifts when the visitor is in another zone.
+export function nextDates(today) {
+  const start = Date.parse(today + 'T00:00:00Z')
+  return Array.from({length: 7}, (_, i) =>
+    new Date(start + (i + 1) * 86400000).toISOString().slice(0, 10))
+}
+
+function weatherByDate({daily, hourly} = {}) {
+  const humidity = new Map()
+  hourly?.time?.forEach((time, i) => {
+    const date = time.slice(0, 10)
+    const value = hourly.relative_humidity_2m?.[i]
+    if (!Number.isFinite(value)) return
+    if (!humidity.has(date)) humidity.set(date, [])
+    humidity.get(date).push(value)
+  })
+  const days = new Map()
+  daily?.time?.forEach((date, i) => {
+    const rh = humidity.get(date) || []
+    days.set(date, {
+      high: daily.temperature_2m_max?.[i], low: daily.temperature_2m_min?.[i],
+      code: daily.weather_code?.[i], rain: daily.precipitation_probability_max?.[i],
+      wind: daily.wind_speed_10m_max?.[i],
+      humidity: rh.length ? Math.round(rh.reduce((a,b) => a+b,0)/rh.length) : null,
+    })
+  })
+  return days
+}
+
+// Estimate beyond CAMS coverage from the five recent days most similar
+// in high/low temperature, average humidity and peak wind. Scale each
+// variable by its local standard deviation with a floor for stable weeks.
+function weatherProjector(history) {
+  const keys = ['high','low','humidity','wind']
+  const complete = row => row && keys.every(k => Number.isFinite(row[k]))
+  const rows = history.filter(complete)
+  if (rows.length < 14) return () => null
+  const scale = keys.map((k,i) => {
+    const mean = rows.reduce((s,d) => s + d[k],0) / rows.length
+    const sd = Math.sqrt(rows.reduce((s,d) => s + (d[k]-mean)**2,0)/rows.length)
+    return Math.max(sd, [2,2,5,3][i])
+  })
+  return day => {
+    if (!complete(day)) return null
+    const nearest = rows.map(row => ({
+      value:row.predicted_aqi,
+      distance:keys.reduce((s,k,i) => s + ((row[k]-day[k])/scale[i])**2,0),
+    })).sort((a,b) => a.distance-b.distance).slice(0,5)
+    const weight = d => 1 / (1 + d.distance)
+    return nearest.reduce((s,d) => s + d.value*weight(d),0)/nearest.reduce((s,d) => s+weight(d),0)
+  }
+}
+
+export function combineForecast(model, air, weather) {
+  const today = (weather?.current?.time || air?.timestamp || weather?.daily?.time?.at(-8))?.slice(0, 10)
+  if (!today) throw new Error('No local dates available.')
+  const met = weatherByDate(weather || {})
+  const dates = nextDates(today)
+  const aqi = new Map((air?.forecast || []).map(item => [item.date, item]))
+  const project = weatherProjector([...aqi.values()].filter(d=>d.date<today)
+    .map(d=>({...d,...met.get(d.date)})))
+  const available = dates.filter(d => aqi.has(d))
+  const last = available.at(-1)
+  const tail = available.slice(-3)
+  // Extend only the tail, never fill internal holes or feed estimates back
+  // into the mean. A missing or very short forecast stays unavailable.
+  const canProject = tail.length === 3 && dates.indexOf(last) - dates.indexOf(tail[0]) === 2
+  const mean = canProject ? Number((tail.reduce((s,d) => s+aqi.get(d).predicted_aqi,0)/3).toFixed(1)) : null
+  const days = dates.map(date => {
+    const row = {date, ...met.get(date)}
+    if (aqi.has(date)) return {...row,...aqi.get(date)}
+    if (canProject && date > last) {
+      const similar = project(row)
+      const estimate = similar == null ? mean : Number(similar.toFixed(1))
+      return {...row, projected:true, method:similar == null?'average':'weather',
+        predicted_aqi:estimate, category:model.categories.find(c => estimate <= c[1])[2]}
+    }
+    return row
+  })
+  return {
+    ...air, forecast:days, today:met.get(today), weather:weather?.current,
+    timestamp: air?.timestamp || weather?.current?.time,
+    missingAir: !air?.sub_indices || !available.length,
+    missingWeather: !weather?.daily?.time?.length,
+  }
+}
+
 export async function live(model, lat, lon, signal) {
   const metrics = Object.values(fields).join(',')
-  const query = new URLSearchParams({latitude: lat, longitude: lon, current: metrics,
-    hourly: metrics, timezone: 'auto', forecast_days: 5})
-  return parseLocation(model, await getJson('https://air-quality-api.open-meteo.com/v1/air-quality?' + query, signal))
+  const base = {latitude: lat, longitude: lon, timezone: 'auto', past_days:28}
+  const airQuery = new URLSearchParams({...base, current:metrics, hourly:metrics, forecast_days:7})
+  const weatherQuery = new URLSearchParams({...base, forecast_days:8, wind_speed_unit:'kmh',
+    current:'temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code',
+    hourly:'relative_humidity_2m',
+    daily:'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,wind_speed_10m_max'})
+  const requestSignal = typeof AbortSignal.any === 'function'
+    ? AbortSignal.any([signal, AbortSignal.timeout(16000)].filter(Boolean)) : signal
+  const [air, weather] = await Promise.allSettled([
+    getJson('https://air-quality-api.open-meteo.com/v1/air-quality?' + airQuery, requestSignal)
+      .then(data => parseLocation(model, data)),
+    getJson('https://api.open-meteo.com/v1/forecast?' + weatherQuery, requestSignal),
+  ])
+  signal?.throwIfAborted()
+  return combineForecast(model, air.value, weather.value)
 }
