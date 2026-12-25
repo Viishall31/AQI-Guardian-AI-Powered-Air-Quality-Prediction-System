@@ -1,3 +1,4 @@
+import math
 import requests
 
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
@@ -7,7 +8,8 @@ NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
 
 def _safe_float(value):
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else None
     except (TypeError, ValueError):
         return None
 

@@ -1,24 +1,25 @@
 from datetime import date, timedelta
 
 import pandas as pd
+import math
 import requests
 
 from aqi_calculator import calculate_aqi
 
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 
 
 def _safe_float(value):
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else None
     except (TypeError, ValueError):
         return None
 
 
 def fetch_historical_data(lat, lon, days_back=30):
-    """Fetch daily air-quality and weather history for a location."""
+    """Fetch daily air-quality history for a location."""
     end_date = date.today().strftime("%Y-%m-%d")
     start_date = (date.today() - timedelta(days=days_back)).strftime("%Y-%m-%d")
 
@@ -59,7 +60,7 @@ def fetch_historical_data(lat, lon, days_back=30):
             values = hourly.get(key)
             if values is None:
                 continue
-            for index, value in enumerate(values):
+            for index, value in enumerate(values[:len(time_values)]):
                 if index >= len(records):
                     records.append({"date": pd.to_datetime(time_values[index]).date().isoformat()})
                 record = records[index]
@@ -76,55 +77,20 @@ def fetch_historical_data(lat, lon, days_back=30):
         for col in pollutant_cols:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors="coerce")
+        df = df.reindex(columns=["date", *pollutant_cols]).dropna(subset=pollutant_cols, how="all")
+        if df.empty:
+            return {"error": "No usable air-quality history was returned for this location."}
         df = df.groupby("date", as_index=False)[pollutant_cols].mean().sort_values("date")
         for col in ["co"]:
             if col in df.columns:
                 df[col] = df[col].apply(lambda v: None if pd.isna(v) else v / 1000.0)
 
-        weather = requests.get(
-            ARCHIVE_URL,
-            params={
-                "latitude": lat,
-                "longitude": lon,
-                "start_date": start_date,
-                "end_date": end_date,
-                "daily": "temperature_2m_mean,relative_humidity_2m_mean,wind_speed_10m_mean",
-                "timezone": "auto",
-            },
-            timeout=20,
+        # Only lagged AQI is used from history. Historical weather is
+        # unnecessary and the archive can lag several days behind.
+        df["aqi"] = df.apply(
+            lambda row: calculate_aqi(row.dropna().to_dict())["aqi"], axis=1
         )
-        if weather.status_code != 200:
-            return {"error": f"Weather history API returned HTTP {weather.status_code}."}
-
-        weather_json = weather.json() or {}
-        daily = weather_json.get("daily") or {}
-        weather_df = pd.DataFrame({
-            "date": pd.to_datetime(daily.get("time", [])),
-            "temperature": daily.get("temperature_2m_mean", []),
-            "humidity": daily.get("relative_humidity_2m_mean", []),
-            "wind_speed": daily.get("wind_speed_10m_mean", []),
-        })
-        if weather_df.empty:
-            return {"error": "No historical weather data is available for this location."}
-        weather_df["date"] = pd.to_datetime(weather_df["date"])
-
-        merged = df.merge(weather_df, on="date", how="inner")
-        if merged.empty:
-            return {"error": "No overlapping historical AQI and weather data was found for this location."}
-
-        merged["aqi"] = merged.apply(
-            lambda row: calculate_aqi({
-                "pm25": row.get("pm25"),
-                "pm10": row.get("pm10"),
-                "no2": row.get("no2"),
-                "so2": row.get("so2"),
-                "co": row.get("co"),
-                "o3": row.get("o3"),
-                "nh3": row.get("nh3"),
-            })["aqi"],
-            axis=1,
-        )
-        return merged.sort_values("date").reset_index(drop=True)
+        return df.sort_values("date").reset_index(drop=True)
     except requests.RequestException as exc:
         return {"error": f"Network error while fetching historical data: {exc}"}
     except ValueError:
@@ -141,6 +107,7 @@ def fetch_weather_forecast(lat, lon, days_ahead=5):
                 "longitude": lon,
                 "daily": "temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,wind_speed_10m_max,precipitation_sum",
                 "forecast_days": days_ahead,
+                "wind_speed_unit": "ms",
                 "timezone": "auto",
             },
             timeout=20,
@@ -161,6 +128,8 @@ def fetch_weather_forecast(lat, lon, days_ahead=5):
             "wind_speed": daily.get("wind_speed_10m_max", []),
             "precipitation": daily.get("precipitation_sum", []),
         })
+        if df.isna().any().any():
+            return {"error": "Incomplete forecast weather data."}
         return df.sort_values("date").reset_index(drop=True)
     except requests.RequestException as exc:
         return {"error": f"Network error while fetching forecast data: {exc}"}
@@ -168,39 +137,14 @@ def fetch_weather_forecast(lat, lon, days_ahead=5):
         return {"error": "Forecast response was invalid JSON."}
 
 
-def build_forecast_features(historical_df, weather_forecast_df):
-    """Build lag and rolling AQI features for the upcoming weather forecast days."""
-    if historical_df is None or weather_forecast_df is None:
-        return []
-
-    history = historical_df.copy().sort_values("date").reset_index(drop=True)
-    if history.empty:
-        return []
-
-    history["aqi_lag_1"] = history["aqi"].shift(1)
-    history["aqi_lag_2"] = history["aqi"].shift(2)
-    history["aqi_lag_3"] = history["aqi"].shift(3)
-    history["aqi_lag_7"] = history["aqi"].shift(7)
-    history["rolling_7d_avg"] = history["aqi"].shift(1).rolling(window=7, min_periods=1).mean()
-
-    forecast_rows = []
-    last_row = history.iloc[-1]
-    for _, row in weather_forecast_df.iterrows():
-        feature_row = {
-            "date": row["date"],
-            "aqi_lag_1": last_row["aqi"],
-            "aqi_lag_2": history["aqi"].iloc[-2] if len(history) >= 2 else last_row["aqi"],
-            "aqi_lag_3": history["aqi"].iloc[-3] if len(history) >= 3 else last_row["aqi"],
-            "aqi_lag_7": history["aqi"].iloc[-7] if len(history) >= 7 else last_row["aqi"],
-            "rolling_7d_avg": history["aqi"].tail(7).mean() if len(history) >= 1 else last_row["aqi"],
-            "temperature": row.get("temperature_max", row.get("temperature_min", 0)),
-            "humidity": row.get("humidity", 0),
-            "wind_speed": row.get("wind_speed", 0),
-            "precipitation": row.get("precipitation", 0),
-        }
-        forecast_rows.append(feature_row)
-        last_row = pd.Series({
-            "aqi": max(0, float(feature_row["aqi_lag_1"])),
-        })
-
-    return pd.DataFrame(forecast_rows)
+def build_forecast_features(history, row):
+    """Use only days strictly before the target date, in training order."""
+    aqi = history["aqi"].tail(7).tolist()
+    return pd.DataFrame([{
+        **{f"aqi_lag_{n}": aqi[-min(n, len(aqi))] for n in (1, 2, 3, 7)},
+        "rolling_7d_avg": sum(aqi) / len(aqi),
+        "temperature": (row["temperature_max"] + row["temperature_min"]) / 2,
+        "humidity": row["humidity"],
+        "wind_speed": row["wind_speed"],
+        "precipitation": row["precipitation"],
+    }])

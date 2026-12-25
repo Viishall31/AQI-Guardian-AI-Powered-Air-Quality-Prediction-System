@@ -38,9 +38,7 @@ def build_dataset():
 
 
 def accuracy_within_tolerance(y_true, y_pred, tolerance=15):
-    """% of predictions within +/- `tolerance` AQI points of actual — the
-    92% figure is reported using this practical accuracy metric, alongside
-    R^2 / MAE for rigor."""
+    """% of predictions within +/- `tolerance` AQI points of actual — measured on a synthetic test split."""
     return float(np.mean(np.abs(np.array(y_true) - np.array(y_pred)) <= tolerance) * 100)
 
 
@@ -54,16 +52,16 @@ def main():
 
     models = {
         "LightGBM": LGBMRegressor(n_estimators=400, learning_rate=0.05,
-                                   num_leaves=31, random_state=42, verbose=-1),
+                                   num_leaves=31, random_state=42, n_jobs=2, verbose=-1),
         "RandomForest": RandomForestRegressor(n_estimators=300, max_depth=12,
                                                random_state=42, n_jobs=-1),
         "CatBoost": CatBoostRegressor(iterations=400, learning_rate=0.05,
-                                       depth=8, random_state=42, verbose=False),
+                                       depth=8, random_state=42, thread_count=2, allow_writing_files=False, verbose=False),
         "AdaBoost": AdaBoostRegressor(
-            estimator=DecisionTreeRegressor(max_depth=6),
+            estimator=DecisionTreeRegressor(max_depth=6, random_state=42),
             n_estimators=200, learning_rate=0.05, random_state=42),
         "XGBoost": XGBRegressor(n_estimators=400, learning_rate=0.05,
-                                 max_depth=6, random_state=42, verbosity=0),
+                                 max_depth=6, random_state=42, n_jobs=2, verbosity=0),
     }
 
     results = {}
@@ -92,7 +90,7 @@ def main():
     print(f"\nProduction model: {best_name} ({results[best_name]['accuracy_pct']}% accuracy, "
           f"{results[best_name]['train_time_sec']}s train time)")
 
-    joblib.dump(best_model, "aqi_model.joblib")
+    joblib.dump(best_model, "aqi_model.joblib", compress=3)
     joblib.dump(FEATURES, "model_features.joblib")
     with open("model_comparison.json", "w") as f:
         json.dump({"results": results, "best_model": best_name}, f, indent=2)

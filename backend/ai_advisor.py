@@ -2,7 +2,6 @@ import json
 import os
 from pathlib import Path
 
-from anthropic import Anthropic
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -14,20 +13,11 @@ def _fallback_advisory(aqi, category, dominant_pollutant, sub_indices):
         f"Air quality is currently {category.lower()} with an AQI of {aqi}, "
         f"driven mainly by {dominant} concentrations."
     )
-    health_risk = (
-        "Children, older adults, and people with asthma, heart disease, or other "
-        "respiratory conditions are most likely to feel the effects at this AQI level."
-    )
-    recommendations = [
-        "Wear a well-fitted mask outdoors if you must be active or commute near traffic-heavy roads.",
-        "Reduce outdoor exercise and keep children active indoors during peak pollution hours.",
-        "Keep windows closed and ventilate only when air quality improves or use a purifier indoors.",
-    ]
-    who_comparison = (
-        "WHO guidance recommends much lower long-term exposure levels than this, especially "
-        "for PM2.5 and PM10; this AQI sits well above healthier everyday benchmark levels."
-    )
+    health_risk = "This estimate alone cannot determine personal health risk."
+    recommendations = ["Check the local monitoring station for official guidance."]
+    who_comparison = "An AQI score alone cannot establish compliance with exposure guidelines."
     return {
+        "source": "formula",
         "summary": summary,
         "health_risk": health_risk,
         "recommendations": recommendations,
@@ -42,6 +32,7 @@ def generate_health_advisory(aqi, category, dominant_pollutant, sub_indices):
         return _fallback_advisory(aqi, category, dominant_pollutant, sub_indices)
 
     try:
+        from anthropic import Anthropic
         client = Anthropic(api_key=api_key)
         pollutant_breakdown = json.dumps(sub_indices or {}, ensure_ascii=False)
         prompt = (
@@ -68,6 +59,7 @@ def generate_health_advisory(aqi, category, dominant_pollutant, sub_indices):
 
         payload = json.loads(text)
         return {
+            "source": "claude",
             "summary": payload.get("summary") or _fallback_advisory(aqi, category, dominant_pollutant, sub_indices)["summary"],
             "health_risk": payload.get("health_risk") or _fallback_advisory(aqi, category, dominant_pollutant, sub_indices)["health_risk"],
             "recommendations": payload.get("recommendations") or _fallback_advisory(aqi, category, dominant_pollutant, sub_indices)["recommendations"],

@@ -12,6 +12,8 @@ a third-party AQI library, so the sub-index math and category boundaries
 are fully auditable.
 """
 
+import math
+
 # CPCB breakpoint tables: (C_low, C_high, I_low, I_high)
 BREAKPOINTS = {
     "pm25": [  # 24-hr avg, µg/m3
@@ -94,15 +96,27 @@ def sub_index(pollutant: str, concentration: float) -> float:
     table = BREAKPOINTS[pollutant]
     if concentration is None:
         return None
-    conc = max(0, concentration)
+    if not math.isfinite(concentration) or concentration < 0:
+        raise ValueError(f"{pollutant} must be a finite, non-negative concentration.")
+    # Published rows have discrete endpoints. Interpolate *between* them
+    # too, so e.g. 30.5 is between 30 and 31, not above the last row.
+    prev_c, prev_i = 0, 0
     for c_lo, c_hi, i_lo, i_hi in table:
-        if c_lo <= conc <= c_hi:
-            return round(
-                ((i_hi - i_lo) / (c_hi - c_lo)) * (conc - c_lo) + i_lo, 2
-            )
-    # above the top breakpoint -> clamp to worst band, scale beyond
-    c_lo, c_hi, i_lo, i_hi = table[-1]
-    return round(i_hi + (conc - c_hi) * ((i_hi - i_lo) / (c_hi - c_lo)), 2)
+        if concentration <= c_hi:
+            if concentration < c_lo:
+                c_lo, c_hi, i_lo, i_hi = prev_c, c_lo, prev_i, i_lo
+            ratio = (concentration - c_lo) / (c_hi - c_lo)
+            return round(i_lo + ratio * (i_hi - i_lo), 2)
+        prev_c, prev_i = c_hi, i_hi
+    return table[-1][3]
+
+
+def category_for_aqi(aqi):
+    """Classify a displayed AQI directly, including fractional values."""
+    for _, upper, name, color in CATEGORIES:
+        if aqi <= upper:
+            return name, color
+    return CATEGORIES[-1][2:]
 
 
 def calculate_aqi(readings: dict) -> dict:
@@ -123,11 +137,7 @@ def calculate_aqi(readings: dict) -> dict:
     aqi = max(sub_indices.values())
     dominant_pollutant = max(sub_indices, key=sub_indices.get)
 
-    category, color = "Severe", "#7f1d1d"
-    for lo, hi, name, c in CATEGORIES:
-        if lo <= aqi <= hi:
-            category, color = name, c
-            break
+    category, color = category_for_aqi(round(aqi, 1))
 
     return {
         "aqi": round(aqi, 1),

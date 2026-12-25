@@ -4,6 +4,8 @@ Serves LightGBM AQI predictions + the custom breakpoint-based AQI calculation.
 """
 import json
 import os
+import math
+from pathlib import Path
 
 import joblib
 import pandas as pd
@@ -12,24 +14,24 @@ from flask_cors import CORS
 
 from ai_advisor import generate_health_advisory
 from air_quality_api import fetch_live_pollutants, geocode_location, reverse_geocode
-from aqi_calculator import calculate_aqi
-from aqi_chatbot import answer_question
+from aqi_calculator import BREAKPOINTS, calculate_aqi, category_for_aqi
 from forecast_api import build_forecast_features, fetch_historical_data, fetch_weather_forecast
 
 app = Flask(__name__)
 CORS(app)
 
-MODEL_PATH = "aqi_model.joblib"
-FORECAST_MODEL_PATH = "forecast_model.joblib"
-FEATURES_PATH = "model_features.joblib"
-COMPARISON_PATH = "model_comparison.json"
+ROOT = Path(__file__).resolve().parent
+MODEL_PATH = ROOT / "aqi_model.joblib"
+FORECAST_MODEL_PATH = ROOT / "forecast_model.joblib"
+FEATURES_PATH = ROOT / "model_features.joblib"
+COMPARISON_PATH = ROOT / "model_comparison.json"
 
 model = None
 forecast_model = None
 FEATURES = None
 comparison = {}
 
-if os.path.exists(MODEL_PATH):
+if MODEL_PATH.exists() and FEATURES_PATH.exists():
     model = joblib.load(MODEL_PATH)
     FEATURES = joblib.load(FEATURES_PATH)
 if os.path.exists(FORECAST_MODEL_PATH):
@@ -51,27 +53,33 @@ def model_info():
 
 
 def build_prediction_payload(data, data_source="manual"):
-    if not data:
+    if not isinstance(data, dict) or not data:
         raise ValueError("Request body must include pollutant and weather values.")
 
-    pollutant_readings = {k: data.get(k) for k in
-                          ["pm25", "pm10", "no2", "so2", "co", "o3", "nh3"]
-                          if data.get(k) is not None}
+    values = {}
+    for key in [*BREAKPOINTS, "temperature", "humidity", "wind_speed"]:
+        raw = data.get(key)
+        if raw is None:
+            continue
+        try:
+            value = float(raw)
+        except (ValueError, TypeError, OverflowError):
+            raise ValueError(f"Invalid value for {key}.") from None
+        if (isinstance(raw, bool) or not math.isfinite(value)
+                or (key != "temperature" and value < 0)
+                or (key == "humidity" and value > 100)):
+            raise ValueError(f"Invalid value for {key}.")
+        values[key] = value
+
+    pollutant_readings = {k: values[k] for k in BREAKPOINTS if k in values}
     if not pollutant_readings:
         raise ValueError("At least one pollutant reading is required.")
 
     formula_result = calculate_aqi(pollutant_readings)
 
     ml_prediction = None
-    if model is not None:
-        row = {}
-        for f in FEATURES:
-            value = data.get(f)
-            if value is None:
-                row[f] = 0.0
-            else:
-                row[f] = float(value)
-        X = pd.DataFrame([row])[FEATURES]
+    if model is not None and all(k in values for k in FEATURES):
+        X = pd.DataFrame([values], columns=FEATURES)
         ml_prediction = round(float(model.predict(X)[0]), 1)
 
     return {
@@ -128,6 +136,8 @@ def location_predict():
     except ValueError:
         return jsonify({"error": "Latitude and longitude must be valid numbers."}), 400
 
+    if not (-90 <= lat_val <= 90 and -180 <= lon_val <= 180):
+        return jsonify({"error": "Invalid coordinates."}), 400
     live_data = fetch_live_pollutants(lat_val, lon_val)
     if isinstance(live_data, dict) and "error" in live_data:
         return jsonify({"error": live_data["error"]}), 400
@@ -137,15 +147,7 @@ def location_predict():
         return jsonify({"error": "No pollutant values were returned for this location."}), 400
 
     location_name = reverse_geocode(lat_val, lon_val)
-    prediction = build_prediction_payload(
-        {
-            **pollutant_values,
-            "temperature": 0,
-            "humidity": 0,
-            "wind_speed": 0,
-        },
-        data_source="live",
-    )
+    prediction = build_prediction_payload(pollutant_values, data_source="live")
     prediction["location_name"] = location_name
     prediction["latitude"] = lat_val
     prediction["longitude"] = lon_val
@@ -166,6 +168,8 @@ def forecast():
     except ValueError:
         return jsonify({"error": "Latitude, longitude, and days must be valid numbers."}), 400
 
+    if not (-90 <= lat_val <= 90 and -180 <= lon_val <= 180):
+        return jsonify({"error": "Invalid coordinates."}), 400
     if forecast_model is None:
         return jsonify({"error": "Forecast model is not available. Run python train_forecast_model.py first."}), 500
 
@@ -177,36 +181,26 @@ def forecast():
     if isinstance(weather_forecast, dict) and "error" in weather_forecast:
         return jsonify({"error": weather_forecast["error"]}), 400
 
-    feature_frame = build_forecast_features(historical, weather_forecast)
-    if feature_frame is None or feature_frame.empty:
-        return jsonify({"error": "Forecast unavailable for this location. No overlapping AQI and weather history was found."}), 400
+    # Exclude the forecast day from history, then feed each prediction
+    # into the next day's lag and rolling features.
+    start = weather_forecast.iloc[0]["date"]
+    past = historical.loc[historical["date"] < start].sort_values("date")
+    if past.empty:
+        return jsonify({"error": "Insufficient AQI history."}), 400
 
-    feature_cols = [
-        "aqi_lag_1",
-        "aqi_lag_2",
-        "aqi_lag_3",
-        "aqi_lag_7",
-        "rolling_7d_avg",
-        "temperature",
-        "humidity",
-        "wind_speed",
-        "precipitation",
-    ]
-    feature_frame = feature_frame[feature_cols].copy()
-    feature_frame = feature_frame.apply(pd.to_numeric, errors="coerce").fillna(0)
-
-    predictions = forecast_model.predict(feature_frame)
     results = []
-    for idx, pred in enumerate(predictions):
-        value = max(0.0, float(pred))
-        formula_result = calculate_aqi({"pm25": value})
-        row = weather_forecast.iloc[idx] if idx < len(weather_forecast) else {}
-        date_value = row.get("date") if hasattr(row, "get") else None
+    for _, row in weather_forecast.iterrows():
+        features = build_forecast_features(past, row)
+        value = max(0.0, float(forecast_model.predict(features)[0]))
+        category, color = category_for_aqi(round(value, 1))
+        date_value = row["date"]
+        past = pd.concat([past, pd.DataFrame([{"date": date_value, "aqi": value}])],
+                         ignore_index=True)
         results.append({
             "date": date_value.date().isoformat() if hasattr(date_value, "date") else str(date_value),
             "predicted_aqi": round(value, 1),
-            "category": formula_result["category"],
-            "color": formula_result["color"],
+            "category": category,
+            "color": color,
             "temperature": round(float(row.get("temperature_max", row.get("temperature_min", 0)) or 0), 1),
             "humidity": round(float(row.get("humidity", 0) or 0), 1),
             "wind_speed": round(float(row.get("wind_speed", 0) or 0), 1),
@@ -239,15 +233,19 @@ def advisory():
 def chat():
     """Return a natural-language answer grounded in historical AQI data."""
     data = request.get_json(force=True, silent=True) or {}
-    message = (data.get("message") or data.get("query") or "").strip()
+    text = (data.get("message") or data.get("query")) if isinstance(data, dict) else None
+    message = text.strip() if isinstance(text, str) else ""
     if not message:
         return jsonify({"reply": "Please send a non-empty message."}), 400
 
     try:
+        from aqi_chatbot import answer_question
         return jsonify({"reply": answer_question(message)})
+    except ImportError:
+        return jsonify({"reply": "Install the optional chat dependencies to enable chat."}), 503
     except Exception as exc:  # pragma: no cover - defensive API guard
         return jsonify({"reply": f"Chat failed: {exc}"}), 500
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(port=5000)

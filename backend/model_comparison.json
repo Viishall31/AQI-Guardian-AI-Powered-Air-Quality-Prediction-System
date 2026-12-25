@@ -1,34 +1,34 @@
 {
   "results": {
     "LightGBM": {
-      "accuracy_pct": 94.08,
-      "r2": 0.949,
-      "mae": 5.61,
-      "train_time_sec": 2.62
+      "accuracy_pct": 99.92,
+      "r2": 0.9996,
+      "mae": 0.63,
+      "train_time_sec": 0.36
     },
     "RandomForest": {
-      "accuracy_pct": 97.92,
-      "r2": 0.9901,
-      "mae": 1.78,
-      "train_time_sec": 1.95
+      "accuracy_pct": 100.0,
+      "r2": 0.9998,
+      "mae": 0.26,
+      "train_time_sec": 7.59
     },
     "CatBoost": {
-      "accuracy_pct": 93.42,
-      "r2": 0.939,
-      "mae": 6.16,
-      "train_time_sec": 3.21
+      "accuracy_pct": 99.92,
+      "r2": 0.9992,
+      "mae": 1.09,
+      "train_time_sec": 2.79
     },
     "AdaBoost": {
-      "accuracy_pct": 96.42,
-      "r2": 0.9914,
-      "mae": 4.13,
-      "train_time_sec": 10.1
+      "accuracy_pct": 100.0,
+      "r2": 0.9993,
+      "mae": 1.05,
+      "train_time_sec": 7.33
     },
     "XGBoost": {
-      "accuracy_pct": 94.75,
-      "r2": 0.9648,
-      "mae": 4.32,
-      "train_time_sec": 1.28
+      "accuracy_pct": 100.0,
+      "r2": 0.9997,
+      "mae": 0.59,
+      "train_time_sec": 1.26
     }
   },
   "best_model": "LightGBM"

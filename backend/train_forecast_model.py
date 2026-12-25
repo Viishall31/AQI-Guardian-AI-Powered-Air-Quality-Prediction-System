@@ -62,9 +62,9 @@ def generate_forecast_dataset(days=540):
     df["aqi_lag_7"] = df["aqi"].shift(7)
     df["rolling_7d_avg"] = df["aqi"].shift(1).rolling(window=7, min_periods=1).mean()
 
-    # Use the next-day AQI as the target. Avoid nulls.
+    # Lags already end yesterday. Predict the day described by this weather.
     df = df.dropna().copy()
-    df["target_aqi"] = df["aqi"].shift(-1)
+    df["target_aqi"] = df["aqi"]
     df = df.dropna().copy()
     for col in ["aqi_lag_1", "aqi_lag_2", "aqi_lag_3", "aqi_lag_7", "rolling_7d_avg", "temperature", "humidity", "wind_speed", "precipitation"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -83,7 +83,7 @@ def main():
         learning_rate=0.05,
         num_leaves=31,
         random_state=42,
-        verbose=-1,
+        verbose=-1, n_jobs=2,
     )
     model.fit(X_train, y_train)
     preds = model.predict(X_test)
@@ -93,7 +93,7 @@ def main():
     mae = mean_absolute_error(y_test, preds)
 
     print(f"Forecast model | acc(+/-15 AQI): {acc:6.2f}% | R2: {r2:.4f} | MAE: {mae:.2f}")
-    joblib.dump(model, "forecast_model.joblib")
+    joblib.dump(model, "forecast_model.joblib", compress=3)
     with open("forecast_model_metrics.json", "w") as f:
         json.dump({"accuracy_pct": round(acc, 2), "r2": round(r2, 4), "mae": round(mae, 2)}, f, indent=2)
     print("Saved: forecast_model.joblib and forecast_model_metrics.json")

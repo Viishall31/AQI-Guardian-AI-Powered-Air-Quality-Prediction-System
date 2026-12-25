@@ -13,3 +13,9 @@ __pycache__/
 
 # Environment variables
 .env
+# Build outputs and local dependencies
+frontend/node_modules/
+frontend/dist/
+frontend/public/inference.json
+backend/catboost_info/
+backend/chroma_db/
